@@ -54,6 +54,9 @@ DetectionTo3DfromDepthNode::DetectionTo3DfromDepthNode()
 
   this->declare_parameter<std::string>("fixed_frame", "odom");
   fixed_frame_ = this->get_parameter("fixed_frame").as_string();
+
+  this->declare_parameter<double>("max_depth", 8.0);
+  max_depth_ = this->get_parameter("max_depth").as_double();
 }
 
 void
@@ -108,7 +111,7 @@ DetectionTo3DfromDepthNode::callback_sync(
       }
 
       // invalid depth: NaN, 0 (pixel without depth data) or too far
-      if (std::isnan(depth) || depth <= 0.0 || depth > 8.0) {
+      if (std::isnan(depth) || depth <= 0.0 || depth > max_depth_) {
         continue;
       }
 

@@ -52,6 +52,7 @@ private:
   vision_msgs::msg::Detection3DArray detections_3d_odom_;
 
   std::string fixed_frame_;
+  double max_depth_;  // detections farther than this (m) are discarded
 
   tf2_ros::Buffer tf_buffer_;
   tf2_ros::TransformListener tf_listener_;

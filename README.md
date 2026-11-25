@@ -19,8 +19,8 @@ ros2 launch person_tracker person_tracker.launch.py debug:=true
 ```
 
 ## Ramas
-- **cambios-viejos:** copia de seguridad de mi enfoque original (commit `64d82c5`), en el que el LiDAR creaba una entidad por cada objeto detectado.
-- **main:** contiene mi boceto de cambios (`05f2347`, que no compilaba) y la versión corregida que explico a continuación.
+- **cambios-viejos:** copia de seguridad de mi enfoque original, en el que el LiDAR creaba una entidad por cada objeto detectado.
+- **main:** contiene la versión actual, que explico a continuación.
 
 ## Troubleshooting
 ### Problema de enfoque
@@ -35,7 +35,7 @@ Al probarlo me di cuenta de que este enfoque era inviable. El LiDAR detecta tamb
 Para solucionarlo cambié la arquitectura: ahora solo la cámara crea entidades, ya que solo YOLO sabe que algo es una persona, y el LiDAR únicamente actualiza las entidades que ya existen. Los objetos del LiDAR que no se asocian a ninguna entidad se ignoran.
 
 ### Otros cambios
-Además del cambio de arquitectura, realicé los siguientes cambios respecto a mi enfoque original (`64d82c5`). Todos los justifiqué midiendo con los bags de `bags/corrected_bags`.
+Además del cambio de arquitectura, realicé los siguientes cambios respecto a mi enfoque original. Algunos los justifiqué midiendo con los bags de `bags/corrected_bags` y otros razonando a partir de problemas que observé en ellos.
 
 #### Tracker
 - **Asociación greedy global:** antes cada entidad, por orden, cogía el punto libre más cercano, por lo que la primera de la lista podía "robarle" el punto a otra. Creé la función `associate_closest`, que calcula todas las parejas entidad–punto a menos del margen, las ordena de más cerca a más lejos y las asigna sin repetir. La usan el LiDAR (margen de 0.6 m) y la cámara (1.0 m). Con varias personas cerca se cruzaban los IDs, y con dos personas juntas la segunda no llegaba a crearse.
@@ -50,7 +50,7 @@ Además del cambio de arquitectura, realicé los siguientes cambios respecto a m
 - **Predicción durante las oclusiones:** antes solo predecía si la entidad se había visto en el scan anterior (`misses == 0`) y durante menos de 0.4 s, y al perderla ponía la velocidad a 0. Lo había hecho así para evitar los saltos de velocidad, pero los resolví de otra forma con la media móvil exponencial (ver el filtro de velocidad). Además, conceptualmente no tenía sentido para mi enfoque, ya que la idea es predecir justo cuando no se ve a la persona. Ahora predigo mientras la entidad exista (`dt > 0`), el límite lo marca `max_misses`, y la velocidad ya no se pone a 0.
 
 #### Otros nodos
-- **Profundidades inválidas:** en `DetectionTo3DfromDepthNode`, además de `NaN`, ahora descarto las profundidades de 0 (píxel sin dato) y las mayores de 8 m. Generaban detecciones encima del robot o a 30 m que creaban fantasmas, sobre todo con la persona en el borde de la imagen.
+- **Límite de profundidad:** en `DetectionTo3DfromDepthNode`, además de `NaN`, ahora descarto las profundidades de 0, que indican un píxel sin dato, y pongo un límite a la profundidad máxima. De momento elegí 8 m porque los bags están grabados en una habitación, pero se puede modificar según el escenario con el parámetro `max_depth` de `config/params.yaml`. Lo puse para que un fallo puntual de la profundidad de la cámara no genere detecciones a 30 m o más.
 
 #### Parámetros
 - **max_dist de 0.50 a 0.30:** en `config/params.yaml`, es la distancia máxima entre dos puntos consecutivos del scan para considerarlos el mismo objeto. Con 0.5, una persona delante de una pared se fundía con ella en un único objeto demasiado ancho, que se descartaba por superar `max_obj_size`.

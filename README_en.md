@@ -19,8 +19,8 @@ ros2 launch person_tracker person_tracker.launch.py debug:=true
 ```
 
 ## Branches
-- **cambios-viejos:** backup of my original approach (commit `64d82c5`), where the LiDAR created one entity for every detected object.
-- **main:** contains my change sketch (`05f2347`, which did not compile) and the corrected version I explain below.
+- **cambios-viejos:** backup of my original approach, where the LiDAR created one entity for every detected object.
+- **main:** contains the current version, which I explain below.
 
 ## Troubleshooting
 ### Design problem
@@ -35,7 +35,7 @@ When testing it I realized this approach was not viable. The LiDAR also detects 
 To solve it I changed the architecture: now only the camera creates entities, since only YOLO knows that something is a person, and the LiDAR only updates entities that already exist. LiDAR objects not associated with any entity are ignored.
 
 ### Other changes
-Besides the architecture change, I made the following changes with respect to my original approach (`64d82c5`). I justified all of them by measuring with the bags in `bags/corrected_bags`.
+Besides the architecture change, I made the following changes with respect to my original approach. I justified some of them by measuring with the bags in `bags/corrected_bags` and others by reasoning from problems I observed in them.
 
 #### Tracker
 - **Global greedy association:** before, each entity, in order, took the closest free point, so the first one in the list could "steal" another entity's point. I created the `associate_closest` function, which computes all entity–point pairs within the margin, sorts them from closest to farthest and assigns them without repetition. It is used by the LiDAR (0.6 m margin) and by the camera (1.0 m). With several people close together the IDs got swapped, and with two people side by side the second one was never created.
@@ -50,7 +50,7 @@ Besides the architecture change, I made the following changes with respect to my
 - **Prediction during occlusions:** before, I only predicted if the entity had been seen in the previous scan (`misses == 0`) and for less than 0.4 s, and when it was lost the velocity was set to 0. I had done it this way to avoid velocity jumps, but I solved them in another way with the exponential moving average (see the velocity filter). Besides, conceptually this made no sense for my approach, since the idea is to predict precisely when the person is not seen. Now I predict as long as the entity exists (`dt > 0`), the limit is set by `max_misses`, and the velocity is no longer set to 0.
 
 #### Other nodes
-- **Invalid depths:** in `DetectionTo3DfromDepthNode`, besides `NaN`, I now discard depths of 0 (pixel without data) and above 8 m. They produced detections on top of the robot or 30 m away that created ghosts, especially with the person at the image border.
+- **Depth limit:** in `DetectionTo3DfromDepthNode`, besides `NaN`, I now discard depths of 0, which mean a pixel without data, and I set a limit on the maximum depth. For now I chose 8 m because the bags were recorded in a room, but it can be changed depending on the scenario with the `max_depth` parameter in `config/params.yaml`. I added it so that an occasional camera depth error does not produce detections 30 m away or more.
 
 #### Parameters
 - **max_dist from 0.50 to 0.30:** in `config/params.yaml`, it is the maximum distance between two consecutive scan points for them to belong to the same object. With 0.5, a person in front of a wall merged with it into a single object that was too wide, which was discarded for exceeding `max_obj_size`.
