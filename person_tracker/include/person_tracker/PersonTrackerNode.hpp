@@ -63,6 +63,7 @@ private:
   std::vector<Entity> entities_;
   int new_id;
   int max_misses_;
+  double velocity_alpha_;  // weight of the new velocity in the EMA filter (1.0 = no filter)
 
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr
     entities_markers_pub_;

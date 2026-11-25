@@ -25,6 +25,9 @@ PersonTrackerNode::PersonTrackerNode()
 
   this->declare_parameter<int>("max_misses", 10);
   max_misses_ = this->get_parameter("max_misses").as_int();
+
+  this->declare_parameter<double>("velocity_alpha", 0.3);
+  velocity_alpha_ = this->get_parameter("velocity_alpha").as_double();
 }
 
 void
@@ -173,7 +176,7 @@ void PersonTrackerNode::updateEntities(const rclcpp::Time & stamp)
       double vy = (points_odom_[best_index].y - entity.position.y) / dt;
 
       // in case an unreliable velocity comes: it trusts the new velocity a 30% and the old one a 70%
-      double alpha = 0.3;
+      double alpha = velocity_alpha_;
       entity.vx = alpha * vx + (1.0 - alpha) * entity.vx;
       entity.vy = alpha * vy + (1.0 - alpha) * entity.vy;
     }

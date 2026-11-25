@@ -8,6 +8,7 @@ person_tracker_node:
   ros__parameters:
     fixed_frame: odom
     max_misses: 8
+    velocity_alpha: 0.3
 
 detection_to_3d_from_depth_node:
   ros__parameters:

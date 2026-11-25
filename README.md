@@ -11,6 +11,7 @@ El sistema combina la cámara y el LiDAR mediante varios nodos:
 - **ObjectProcessingNode:** segmenta el scan del LiDAR en objetos y publica sus centros en `odom` en `/lidar_objects`.
 - **PersonTrackerNode:** fusiona ambas fuentes. Solo la cámara crea entidades (personas) y el LiDAR las actualiza, también fuera del campo de visión de la cámara, prediciendo su posición con la velocidad. Publica en `/tracked_entities`.
 - **TrackerDebugNode:** publica los marcadores para RViz en `/debug/tracked_entities_markers`.
+- He creado un paquete de interfaces que contiene un tipo de mensaje específico para las entidades detectadas y publicadas.
 
 **COMANDOS**
 Activar `debug` para visualizar las entidades en RViz.
@@ -38,15 +39,27 @@ Para solucionarlo cambié la arquitectura: ahora solo la cámara crea entidades,
 Además del cambio de arquitectura, realicé los siguientes cambios respecto a mi enfoque original. Algunos los justifiqué midiendo con los bags de `bags/corrected_bags` y otros razonando a partir de problemas que observé en ellos.
 
 #### Tracker
-- **Asociación greedy global:** antes cada entidad, por orden, cogía el punto libre más cercano, por lo que la primera de la lista podía "robarle" el punto a otra. Creé la función `associate_closest`, que calcula todas las parejas entidad–punto a menos del margen, las ordena de más cerca a más lejos y las asigna sin repetir. La usan el LiDAR (margen de 0.6 m) y la cámara (1.0 m). Con varias personas cerca se cruzaban los IDs, y con dos personas juntas la segunda no llegaba a crearse.
+- **Asociación greedy global:** antes cada entidad, por orden, cogía el punto libre más cercano, por lo que la primera de la lista podía "robarle" el punto a otra. Creé la función `associate_closest`, que calcula todas las parejas entidad–punto a menos del margen, las ordena de más cerca a más lejos y las asigna sin repetir. La usan el LiDAR (margen de 0.6 m) y la cámara (1.0 m).
 - **La cámara mantiene viva una entidad que el LiDAR ha perdido:** si la cámara ve a una persona cuya entidad tiene `misses > 0`, le asigna la posición de la cámara y pone `misses = 0`. Si no, alguien que la cámara ve pero el LiDAR no (lejos, pegado a otro objeto o tapado por otra persona) se borraba tras `max_misses` scans.
 
-  Para comprobar si esta regla hacía falta, pasé los 9 bags con y sin ella (una ejecución por versión). Sin la regla salieron 68 IDs en total, frente a 40 con ella, y ningún bag mejoró. Las mayores diferencias aparecieron con oclusiones, porque el LiDAR solo ve un plano a la altura de las piernas y se tapa con facilidad, mientras que la cámara ve a la persona entera:
-  - **duo_reid:** 14 IDs sin la regla frente a 4 con ella.
-  - **trio_partial_oclusion:** 18 IDs sin la regla frente a 6 con ella.
-  - **Resto de bags:** diferencias de 0 a 2 IDs.
+  Pensé esto porque me di cuenta de que el láser solo detecta las piernas (está a una altura muy baja) y en mis bags, o al menos los de las pruebas sin el robot, ocurrían oclusiones por sillas por ejemplo (de mitad de cuerpo). Entonces no tenía sentido que las personas se perdieran cuando el laser las pierde, ya que siguen siendo trackeadas con la cámara, que es más seguro que volver a predecir su posición.
+
+  Para comprobar si esta regla hacía falta, pasé los 9 bags con y sin ella (una ejecución por versión). Sin la regla salieron muchísimos más IDs que con ella: 67 IDs en total sin la regla frente a 38 con ella.
+
+  Sin regla: **[pruebas/regla_camara/sin_regla_1run.txt](pruebas/regla_camara/sin_regla_1run.txt)**
+
+  Con regla: **[pruebas/regla_camara/con_regla_1run.txt](pruebas/regla_camara/con_regla_1run.txt)**
+
+
 - **Velocidad solo entre posiciones del LiDAR:** añadí el campo `position_from_lidar` para calcular la velocidad solo entre dos posiciones del LiDAR. Restar una posición de la cámara y otra del LiDAR produce picos falsos, porque cada sensor tiene su propio error.
-- **Filtro de velocidad:** añadí una media móvil exponencial `v = 0.3·v_medida + 0.7·v_anterior`, que se fía un 30 % de la velocidad nueva y un 70 % de la anterior. Lo hice así porque la velocidad calculada directamente entre dos posiciones del LiDAR tenía a veces picos muy grandes, por ejemplo por el parpadeo de algunos centroides, y con ellos la predicción se iba lejos de la persona y se cambiaba el ID.
+- **Filtro de velocidad:** añadí una media móvil exponencial `v = velocity_alpha·v_medida + (1 − velocity_alpha)·v_anterior`, con `velocity_alpha = 0.3` en `config/params.yaml`, que se fía un 30 % de la velocidad nueva y un 70 % de la anterior. Lo hice así porque la velocidad calculada directamente entre dos posiciones del LiDAR tenía a veces picos muy grandes, por ejemplo por el parpadeo de algunos centroides, y con ellos la predicción se iba lejos de la persona y se cambiaba el ID.
+
+  Para comprobar si el filtro hacía falta, pasé los 9 bags con y sin él (con `velocity_alpha = 1.0`, que equivale a no filtrar), una ejecución por versión. Sin el filtro salieron 49 IDs frente a 38 con él, y ningún bag mejoró sin él.
+
+  Sin media: **[pruebas/media_velocidad/sin_media_1run.txt](pruebas/media_velocidad/sin_media_1run.txt)**
+
+  Con media: **[pruebas/media_velocidad/con_media_1run.txt](pruebas/media_velocidad/con_media_1run.txt)**
+
 - **Predicción durante las oclusiones:** antes solo predecía si la entidad se había visto en el scan anterior (`misses == 0`) y durante menos de 0.4 s, y al perderla ponía la velocidad a 0. Lo había hecho así para evitar los saltos de velocidad, pero los resolví de otra forma con la media móvil exponencial (ver el filtro de velocidad). Además, conceptualmente no tenía sentido para mi enfoque, ya que la idea es predecir justo cuando no se ve a la persona. Ahora predigo mientras la entidad exista (`dt > 0`), el límite lo marca `max_misses`, y la velocidad ya no se pone a 0.
 
 #### Otros nodos
@@ -64,15 +77,23 @@ Moví todo el código del tracker a `PersonTrackerNode` (nodo `person_tracker_no
 - **Variación entre ejecuciones:** los resultados cambian de una ejecución a otra probablemente porque el tiempo de procesamiento de YOLO no es siempre el mismo. Para comparar versiones hay que repetir cada bag varias veces.
 
 ## Metodología
-He desarrollado varios scripts en [scripts/eval](/scripts/eval) para evaluar el tracker con los bags:
+He utilizado varios scripts en [scripts/eval](/scripts/eval) para evaluar el tracker con los bags:
 - **[run_bags.sh](/scripts/eval/run_bags.sh):** lanza YOLO y el tracker con cada bag, graba los topics y al terminar muestra una tabla con el número total de IDs de cada bag frente al número real de personas. Usa `ROS_DOMAIN_ID=77` para no interferir con otros procesos.
-- **[ids.py](/scripts/eval/ids.py):** muestra cuándo y dónde nace y muere cada ID, y en qué porcentaje de scans lo vio el LiDAR.
 
-**COMANDOS**
-```bash
-source ~/TFG_ws/install/setup.bash
-src/person_tracker/scripts/eval/run_bags.sh <carpeta_resultados> [bags]
-```
+  **Ejemplos:** requiere `yolo_ros` y `perception-study` (por el archivo `mod_botsort.yaml`) en el mismo workspace.
+
+  - **Uso sin guardar la grabación** (solo en directorio temporal):
+    ```bash
+    D=$(mktemp -d)
+    [WS=<your_workspace>] [BAGS_DIR=<your_bags>] src/person_tracker/scripts/eval/run_bags.sh $D | tee tabla.txt
+    ```
+
+  - **Uso guardando grabación para posterior análisis con *ids.py*:**
+    ```bash
+    [WS=<your_workspace>] [BAGS_DIR=<your_bags>] src/person_tracker/scripts/eval/run_bags.sh <carpeta> | tee tabla.txt
+    ```
+
+- **[ids.py](/scripts/eval/ids.py):** muestra cuándo y dónde nace y muere cada ID, y en qué porcentaje de scans lo vio el LiDAR.
 
 ## Limitaciones conocidas
 - **Pérdida por ambos sensores:** si la cámara y el LiDAR pierden a la persona, al volver recibe un ID nuevo.

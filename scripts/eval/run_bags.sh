@@ -3,27 +3,31 @@
 # Uses ROS_DOMAIN_ID=77 so it doesn't interfere with anything else running.
 #
 # usage: scripts/eval/run_bags.sh <output_dir> [bag1 bag2 ...]
-#   (without bags: all of ~/TFG_ws/bags/corrected_bags)
+#   (without bags: all the bags in BAGS_DIR)
+# Optional environment variables:
+#   WS        workspace (default: ~/TFG_ws)
+#   BAGS_DIR  folder with the bags (default: $WS/bags/corrected_bags)
 # At the end it prints a table of IDs per bag.
 set -m
-WS=$HOME/TFG_ws
+WS=$(realpath -m "${WS:-$HOME/TFG_ws}")
+BAGS_DIR=$(realpath -m "${BAGS_DIR:-$WS/bags/corrected_bags}")
 OUT=$(realpath -m "$1"); shift
-BAGS=${@:-$(ls $WS/bags/corrected_bags)}
+BAGS=${@:-$(ls $BAGS_DIR)}
 export ROS_DOMAIN_ID=77
 cd $WS
 source /opt/ros/jazzy/setup.bash
 source $WS/install/setup.bash
 mkdir -p $OUT
 for B in $BAGS; do
-  [ -f $WS/bags/corrected_bags/$B/metadata.yaml ] || continue
+  [ -f $BAGS_DIR/$B/metadata.yaml ] || continue
   rm -rf $OUT/$B
   ros2 launch person_tracker person_tracker.launch.py > $OUT/$B.launch.log 2>&1 &
   LP=$!
   sleep 15   # YOLO takes a while to load
-  ros2 bag record -o $OUT/$B /lidar_objects /detections_3d_odom /tracked_entities > /dev/null 2>&1 &
+  ros2 bag record -o $OUT/$B /lidar_objects /detections_3d_odom /tracked_entities < /dev/null > /dev/null 2>&1 &
   RP=$!
   sleep 2
-  ros2 bag play bags/corrected_bags/$B --clock > /dev/null 2>&1
+  ros2 bag play $BAGS_DIR/$B --clock > /dev/null 2>&1
   sleep 3
   kill -INT -$RP; wait $RP
   kill -INT -$LP
