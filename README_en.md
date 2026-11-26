@@ -99,3 +99,21 @@ I have used several scripts in [scripts/eval](/scripts/eval) to evaluate the tra
 - **Lost by both sensors:** if the camera and the LiDAR lose the person, they get a new ID when they come back.
 - **Crossings outside the camera:** if the tracked person passes next to another standing person, or a static object, outside the camera's field of view, the ID can jump to it (bag `cruzar`).
 - **Ghosts:** a one-off depth error can create an ID that disappears right away.
+
+## Results
+This is the file with the average number of IDs detected in each bag over 5 runs of the evaluation script: [resultados/resumen.txt](resultados/resumen.txt)
+
+And here is a visual table of the content of this summary file:
+
+| bag | people (ideal IDs) | mean | min | max |
+|---|---|---|---|---|
+| cruzar | 1 | 3.2 | 3 | 4 |
+| duo_normal_mov | 2 | 2.6 | 2 | 3 |
+| duo_partial_oclusion | 2 | 2.8 | 2 | 4 |
+| duo_reid | 2 | 4.0 | 3 | 5 |
+| duo_reid_cruzar | 2 | 7.6 | 7 | 8 |
+| one_normal_mov | 1 | 1.0 | 1 | 1 |
+| one_reid | 1 | 1.8 | 1 | 3 |
+| trio_normal_mov | 3 | 8.4 | 7 | 10 |
+| trio_partial_oclusion | 3 | 6.8 | 6 | 9 |
+| **Total** | **17** | **38.2** | | |
