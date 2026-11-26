@@ -20,23 +20,11 @@ ros2 launch person_tracker person_tracker.launch.py debug:=true
 ```
 
 ## Branches
-- **cambios-viejos:** backup of my original approach, where the LiDAR created one entity for every detected object.
+- **cambios-viejos:** backup of my original approach, where the LiDAR created one entity for every detected object. I had to change the architecture, explained at the end.
 - **main:** contains the current version, which I explain below.
 
-## Troubleshooting
-### Design problem
-In my original approach (branch `cambios-viejos`) the nodes were connected like this:
-- **ObjectProcessingNode:** it segmented the LiDAR scan and published the object centers on `/lidar_objects`.
-- **LidarTrackerNode:** it tracked every LiDAR object. It created a new entity for every unassociated center, associated it in the next scans with the closest point (within 0.6 m), predicted its position from its velocity and deleted it after `max_misses` scans without seeing it. It published the entities on `/tracked_entities`.
-- **DetectionTo3DfromDepthNode:** it lifted the YOLO detections to 3D in `odom` and published them on `/detections_3d_odom`.
-- **PersonTrackerNode (`sensor_fusion`):** the idea was to synchronize `/tracked_entities` and `/detections_3d_odom` with `message_filters` (`ApproximateTime`) and decide which LiDAR entity was each person detected by YOLO. I never got to implement this node.
-
-When testing it I realized this approach was not viable. The LiDAR also detects walls, chair legs, columns and separate legs, and in the bags it gave between 20 and 30 objects per scan. Since the LiDAR created an entity for each of them, there were so many entities being tracked at the same time, many of them very close to each other, that when associating by proximity the IDs kept switching all the time, and ghost points also appeared. With LiDAR IDs changing constantly, the fusion node could not know which entity was each person, so it made no sense to match them afterwards.
-
-To solve it I changed the architecture: now only the camera creates entities, since only YOLO knows that something is a person, and the LiDAR only updates entities that already exist. LiDAR objects not associated with any entity are ignored.
-
-## Other changes
-Besides the architecture change, I made the following changes with respect to my original approach. I justified some of them by measuring with the bags in `bags/corrected_bags` and others by reasoning from problems I observed in them.
+## Additions to the base concept
+Besides the architecture change, I made the following changes/additions with respect to my original approach and also to the base concept. I justified some of them by measuring with the bags in `bags/corrected_bags` and others by reasoning from problems I observed in them.
 
 - **Global greedy association:** before, each entity, in order, took the closest free point, so the first one in the list could "steal" another entity's point. I created the `associate_closest` function, which computes all entity–point pairs within the margin, sorts them from closest to farthest and assigns them without repetition. It is used by the LiDAR (0.6 m margin) and by the camera (1.0 m).
 - **The camera keeps alive an entity the LiDAR has lost:** if the camera sees a person whose entity has `misses > 0`, it sets the camera position and `misses = 0`. Otherwise, someone seen by the camera but not by the LiDAR (far away, next to another object or occluded by another person) was deleted after `max_misses` scans.
@@ -49,7 +37,9 @@ Besides the architecture change, I made the following changes with respect to my
 
   With the rule: **[pruebas/regla_camara/con_regla_1run.txt](pruebas/regla_camara/con_regla_1run.txt)**
 
-- **Velocity only between LiDAR positions:** I added the `position_from_lidar` field to compute the velocity only between two LiDAR positions. Subtracting a camera position from a LiDAR position produces false spikes, because each sensor has its own error.
+
+- **Velocity only between LiDAR positions:** I added the `position_from_lidar` field to compute the velocity only between two LiDAR positions. The LiDAR is much more precise for positions than the camera (which can have depth errors, etc.) and it is not a good idea to mix positions from both.
+
 - **Velocity filter:** I added an exponential moving average `v = velocity_alpha·v_measured + (1 − velocity_alpha)·v_previous`, with `velocity_alpha = 0.3` in `config/params.yaml`, which trusts the new velocity 30 % and the previous one 70 %. I did it this way because the velocity computed directly between two LiDAR positions sometimes had very large spikes, for example because of the flickering of some centroids, and with them the prediction went far from the person and the ID changed.
 
   To check whether the filter was needed, I ran the 9 bags with and without it (with `velocity_alpha = 1.0`, which is the same as not filtering), one run per version. Without the filter there were 49 IDs against 38 with it, and no bag improved without it.
@@ -58,7 +48,6 @@ Besides the architecture change, I made the following changes with respect to my
 
   With the filter: **[pruebas/media_velocidad/con_media_1run.txt](pruebas/media_velocidad/con_media_1run.txt)**
 
-- **Prediction during occlusions:** before, I only predicted if the entity had been seen in the previous scan (`misses == 0`) and for less than 0.4 s, and when it was lost the velocity was set to 0. I had done it this way to avoid velocity jumps, but I solved them in another way with the exponential moving average (see the velocity filter). Besides, conceptually this made no sense for my approach, since the idea is to predict precisely when the person is not seen. Now I predict as long as the entity exists (`dt > 0`), the limit is set by `max_misses`, and the velocity is no longer set to 0.
 - **Depth limit:** in `DetectionTo3DfromDepthNode`, besides invalid values, I now discard depths of 0, which mean a pixel without data, and I set a limit on the maximum depth. For now I chose 8 m because the bags were recorded in a room, but it can be changed depending on the scenario with the `max_depth` parameter. I added it so that an occasional camera depth error does not produce detections 30 m away or more. In the tests we can see an important improvement when the limit is added: 56 IDs without the limit against 38 with it.
 
   Without the limit: **[pruebas/limite_profundidad/sin_lim_1run.txt](pruebas/limite_profundidad/sin_lim_1run.txt)**
@@ -66,8 +55,8 @@ Besides the architecture change, I made the following changes with respect to my
   With the limit: **[pruebas/limite_profundidad/con_lim_1run.txt](pruebas/limite_profundidad/con_lim_1run.txt)**
 
 ## Observations
-- **The camera and the LiDAR arrive at different moments:** that is why I do not synchronize both sensors in the tracker, since waiting to have one message from each would leave the positions outdated. Each sensor updates the entities as soon as its message arrives. My hypothesis is that the camera detections arrive later because of the YOLO and depth processing.
-- **Variation between runs:** results change from one run to another probably because YOLO's processing time is not always the same. To compare versions, each bag must be run several times.
+- **The camera and the LiDAR arrive at different moments:** I do not synchronize both sensors in the tracker because the positions would be outdated. Each sensor updates the entities as soon as its message arrives. The camera detections arrive later because of the YOLO and depth processing.
+- **Variation between runs:** results change from one run to another probably because YOLO's processing time is not always the same. To compare versions, each bag must be run several times (I did it 5 times for the final results).
 
 ## Parameters
 - **max_dist:** it is the maximum distance between two consecutive scan points for them to belong to the same object. For now I have it at 0.3 because it gave better results than larger distances, where objects merge with each other.
@@ -96,8 +85,8 @@ I have used several scripts in [scripts/eval](/scripts/eval) to evaluate the tra
 - **[ids.py](/scripts/eval/ids.py):** it shows when and where each ID is born and dies, and in what percentage of scans the LiDAR saw it.
 
 ## Known limitations
-- **Lost by both sensors:** if the camera and the LiDAR lose the person, they get a new ID when they come back.
-- **Crossings outside the camera:** if the tracked person passes next to another standing person, or a static object, outside the camera's field of view, the ID can jump to it (bag `cruzar`).
+- **Lost by both sensors:** if the camera and the LiDAR lose the person, they get a new ID when they come back (to look into and maybe solve).
+- **Crossings outside the camera:** if the tracked person passes next to another standing person, or a static object, outside the camera's field of view, the ID can (not always) jump to it (bag `cruzar`).
 - **Ghosts:** a one-off depth error can create an ID that disappears right away.
 
 ## Results
@@ -117,3 +106,15 @@ And here is a visual table of the content of this summary file:
 | trio_normal_mov | 3 | 8.4 | 7 | 10 |
 | trio_partial_oclusion | 3 | 6.8 | 6 | 9 |
 | **Total** | **17** | **38.2** | | |
+
+## Troubleshooting
+### Design problem
+In my initial approach (branch `cambios-viejos`) the nodes were connected like this:
+- **ObjectProcessingNode:** it segmented the LiDAR scan and published the object centers on `/lidar_objects`.
+- **LidarTrackerNode:** it tracked every LiDAR object. It created a new entity for every unassociated center, associated it in the next scans with the closest point (within 0.6 m), predicted its position from its velocity and deleted it after `max_misses` scans without seeing it. It published the entities on `/tracked_entities`.
+- **DetectionTo3DfromDepthNode:** it lifted the YOLO detections to 3D in `odom` and published them on `/detections_3d_odom`.
+- **PersonTrackerNode (`sensor_fusion`):** the idea was to synchronize `/tracked_entities` and `/detections_3d_odom` with `message_filters` (`ApproximateTime`) and decide which LiDAR entity was each person detected by YOLO. I never got to implement this node.
+
+When testing it I realized this approach was not viable. The LiDAR also detects walls, chair legs, columns and separate legs, and in the bags it gave between 20 and 30 objects per scan. Since the LiDAR created an entity for each of them, there were so many entities being tracked at the same time, many of them very close to each other, that when associating by proximity the IDs kept switching all the time, and ghost points also appeared. With LiDAR IDs changing constantly, the fusion node could not know which entity was each person, so it made no sense to match them afterwards.
+
+To solve it I changed the architecture: now only the camera creates entities, since only YOLO knows that something is a person, and the LiDAR only updates entities that already exist. LiDAR objects not associated with any entity are ignored.
