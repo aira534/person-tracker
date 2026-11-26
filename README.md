@@ -100,3 +100,21 @@ He utilizado varios scripts en [scripts/eval](/scripts/eval) para evaluar el tra
 - **Pérdida por ambos sensores:** si la cámara y el LiDAR pierden a la persona, al volver recibe un ID nuevo.
 - **Cruces fuera de la cámara:** si la persona seguida pasa junto a otra persona quieta, o a un objeto fijo, fuera del campo de visión de la cámara, el ID puede saltar a ese otro objeto (bag `cruzar`).
 - **Fantasmas:** un error de profundidad puntual puede crear un ID que desaparece enseguida.
+
+## Resultados
+Este es el fichero con la media de IDs detectados en cada bag en 5 pasadas con el script de evaluación: [resultados/resumen.txt](resultados/resumen.txt)
+
+Y aquí una tabla visual del contenido de este fichero resumen:
+
+| bag | personas (IDs ideales) | media | mín | máx |
+|---|---|---|---|---|
+| cruzar | 1 | 3.2 | 3 | 4 |
+| duo_normal_mov | 2 | 2.6 | 2 | 3 |
+| duo_partial_oclusion | 2 | 2.8 | 2 | 4 |
+| duo_reid | 2 | 4.0 | 3 | 5 |
+| duo_reid_cruzar | 2 | 7.6 | 7 | 8 |
+| one_normal_mov | 1 | 1.0 | 1 | 1 |
+| one_reid | 1 | 1.8 | 1 | 3 |
+| trio_normal_mov | 3 | 8.4 | 7 | 10 |
+| trio_partial_oclusion | 3 | 6.8 | 6 | 9 |
+| **Total** | **17** | **38.2** | | |

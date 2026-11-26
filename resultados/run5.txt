@@ -1,0 +1,20 @@
+ok cruzar
+ok duo_normal_mov
+ok duo_partial_oclusion
+ok duo_reid
+ok duo_reid_cruzar
+ok one_normal_mov
+ok one_reid
+ok trio_normal_mov
+ok trio_partial_oclusion
+
+bag                      personas   IDs
+cruzar                          1     3
+duo_normal_mov                  2     2
+duo_partial_oclusion            2     3
+duo_reid                        2     5
+duo_reid_cruzar                 2     8
+one_normal_mov                  1     1
+one_reid                        1     2
+trio_normal_mov                 3     8
+trio_partial_oclusion           3     6

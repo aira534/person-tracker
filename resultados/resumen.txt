@@ -1,0 +1,9 @@
+cruzar                   media 3.2  min 3  max 4
+duo_normal_mov           media 2.6  min 2  max 3
+duo_partial_oclusion     media 2.8  min 2  max 4
+duo_reid_cruzar          media 7.6  min 7  max 8
+duo_reid                 media 4.0  min 3  max 5
+one_normal_mov           media 1.0  min 1  max 1
+one_reid                 media 1.8  min 1  max 3
+trio_normal_mov          media 8.4  min 7  max 10
+trio_partial_oclusion    media 6.8  min 6  max 9
