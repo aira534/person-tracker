@@ -1,5 +1,5 @@
 # person-tracker
-This package tracks a person when they leave the camera's field of view and recognizes them when they come back.
+The goal of this package is to track a person when they leave the camera's field of view and to recognize them when they come back.
 
 *Versión en español: [README.md](README.md)*
 
@@ -11,6 +11,7 @@ The system combines the camera and the LiDAR through several nodes:
 - **ObjectProcessingNode:** it segments the LiDAR scan into objects and publishes their centers in `odom` on `/lidar_objects`.
 - **PersonTrackerNode:** it fuses both sources. Only the camera creates entities (people) and the LiDAR updates them, also outside the camera's field of view, predicting their position from their velocity. It publishes on `/tracked_entities`.
 - **TrackerDebugNode:** it publishes the RViz markers on `/debug/tracked_entities_markers`.
+- I created an interfaces package that contains a specific message type for the detected and published entities.
 
 **COMMANDS**
 Activate `debug` to visualize the entities in RViz.
@@ -34,45 +35,65 @@ When testing it I realized this approach was not viable. The LiDAR also detects 
 
 To solve it I changed the architecture: now only the camera creates entities, since only YOLO knows that something is a person, and the LiDAR only updates entities that already exist. LiDAR objects not associated with any entity are ignored.
 
-### Other changes
+## Other changes
 Besides the architecture change, I made the following changes with respect to my original approach. I justified some of them by measuring with the bags in `bags/corrected_bags` and others by reasoning from problems I observed in them.
 
-#### Tracker
-- **Global greedy association:** before, each entity, in order, took the closest free point, so the first one in the list could "steal" another entity's point. I created the `associate_closest` function, which computes all entity–point pairs within the margin, sorts them from closest to farthest and assigns them without repetition. It is used by the LiDAR (0.6 m margin) and by the camera (1.0 m). With several people close together the IDs got swapped, and with two people side by side the second one was never created.
+- **Global greedy association:** before, each entity, in order, took the closest free point, so the first one in the list could "steal" another entity's point. I created the `associate_closest` function, which computes all entity–point pairs within the margin, sorts them from closest to farthest and assigns them without repetition. It is used by the LiDAR (0.6 m margin) and by the camera (1.0 m).
 - **The camera keeps alive an entity the LiDAR has lost:** if the camera sees a person whose entity has `misses > 0`, it sets the camera position and `misses = 0`. Otherwise, someone seen by the camera but not by the LiDAR (far away, next to another object or occluded by another person) was deleted after `max_misses` scans.
 
-  To check whether this rule was needed, I ran the 9 bags with and without it (one run per version). Without the rule there were 68 IDs in total, against 40 with it, and no bag improved. The biggest differences appeared with occlusions, because the LiDAR only sees a plane at leg height and gets occluded easily, while the camera sees the whole person:
-  - **duo_reid:** 14 IDs without the rule against 4 with it.
-  - **trio_partial_oclusion:** 18 IDs without the rule against 6 with it.
-  - **Other bags:** differences of 0 to 2 IDs.
+  I thought of this because I realized that the LiDAR only detects the legs (it is mounted very low) and in my bags, or at least in the tests without the robot, there were occlusions by chairs for example (half of the body). So it made no sense for people to be lost when the LiDAR loses them, since they are still tracked by the camera, which is more reliable than predicting their position again.
+
+  To check whether this rule was needed, I ran the 9 bags with and without it (one run per version). Without the rule there were many more IDs than with it: 67 IDs in total without the rule against 38 with it.
+
+  Without the rule: **[pruebas/regla_camara/sin_regla_1run.txt](pruebas/regla_camara/sin_regla_1run.txt)**
+
+  With the rule: **[pruebas/regla_camara/con_regla_1run.txt](pruebas/regla_camara/con_regla_1run.txt)**
+
 - **Velocity only between LiDAR positions:** I added the `position_from_lidar` field to compute the velocity only between two LiDAR positions. Subtracting a camera position from a LiDAR position produces false spikes, because each sensor has its own error.
-- **Velocity filter:** I added an exponential moving average `v = 0.3·v_measured + 0.7·v_previous`, which trusts the new velocity 30 % and the previous one 70 %. I did it this way because the velocity computed directly between two LiDAR positions sometimes had very large spikes, for example because of the flickering of some centroids, and with them the prediction went far from the person and the ID changed.
+- **Velocity filter:** I added an exponential moving average `v = velocity_alpha·v_measured + (1 − velocity_alpha)·v_previous`, with `velocity_alpha = 0.3` in `config/params.yaml`, which trusts the new velocity 30 % and the previous one 70 %. I did it this way because the velocity computed directly between two LiDAR positions sometimes had very large spikes, for example because of the flickering of some centroids, and with them the prediction went far from the person and the ID changed.
+
+  To check whether the filter was needed, I ran the 9 bags with and without it (with `velocity_alpha = 1.0`, which is the same as not filtering), one run per version. Without the filter there were 49 IDs against 38 with it, and no bag improved without it.
+
+  Without the filter: **[pruebas/media_velocidad/sin_media_1run.txt](pruebas/media_velocidad/sin_media_1run.txt)**
+
+  With the filter: **[pruebas/media_velocidad/con_media_1run.txt](pruebas/media_velocidad/con_media_1run.txt)**
+
 - **Prediction during occlusions:** before, I only predicted if the entity had been seen in the previous scan (`misses == 0`) and for less than 0.4 s, and when it was lost the velocity was set to 0. I had done it this way to avoid velocity jumps, but I solved them in another way with the exponential moving average (see the velocity filter). Besides, conceptually this made no sense for my approach, since the idea is to predict precisely when the person is not seen. Now I predict as long as the entity exists (`dt > 0`), the limit is set by `max_misses`, and the velocity is no longer set to 0.
+- **Depth limit:** in `DetectionTo3DfromDepthNode`, besides invalid values, I now discard depths of 0, which mean a pixel without data, and I set a limit on the maximum depth. For now I chose 8 m because the bags were recorded in a room, but it can be changed depending on the scenario with the `max_depth` parameter. I added it so that an occasional camera depth error does not produce detections 30 m away or more. In the tests we can see an important improvement when the limit is added: 56 IDs without the limit against 38 with it.
 
-#### Other nodes
-- **Depth limit:** in `DetectionTo3DfromDepthNode`, besides `NaN`, I now discard depths of 0, which mean a pixel without data, and I set a limit on the maximum depth. For now I chose 8 m because the bags were recorded in a room, but it can be changed depending on the scenario with the `max_depth` parameter in `config/params.yaml`. I added it so that an occasional camera depth error does not produce detections 30 m away or more.
+  Without the limit: **[pruebas/limite_profundidad/sin_lim_1run.txt](pruebas/limite_profundidad/sin_lim_1run.txt)**
 
-#### Parameters
-- **max_dist from 0.50 to 0.30:** in `config/params.yaml`, it is the maximum distance between two consecutive scan points for them to belong to the same object. With 0.5, a person in front of a wall merged with it into a single object that was too wide, which was discarded for exceeding `max_obj_size`.
-- **max_misses from 5 to 8:** in `config/params.yaml`, it is the number of consecutive scans without seeing an entity after which it is deleted. With 5 entities were deleted too early when the LiDAR lost the person for a moment, and they got a new ID when they came back. I tried 10 and there was less fragmentation, but sometimes the entity survived the loss of the person and got stuck to a nearby static object that the LiDAR sees in every scan, staying there forever. I left it at 8 as a compromise between both cases.
+  With the limit: **[pruebas/limite_profundidad/con_lim_1run.txt](pruebas/limite_profundidad/con_lim_1run.txt)**
 
-#### Reorganization
-I moved all the tracker code to `PersonTrackerNode` (node `person_tracker_node`) and removed `LidarTrackerNode` and `lidar_tracker_main`. In `params.yaml` I renamed the `detections_tracking_node` section to `person_tracker_node`.
-
-### Observations
+## Observations
 - **The camera and the LiDAR arrive at different moments:** that is why I do not synchronize both sensors in the tracker, since waiting to have one message from each would leave the positions outdated. Each sensor updates the entities as soon as its message arrives. My hypothesis is that the camera detections arrive later because of the YOLO and depth processing.
 - **Variation between runs:** results change from one run to another probably because YOLO's processing time is not always the same. To compare versions, each bag must be run several times.
 
-## Methodology
-I have developed several scripts in [scripts/eval](/scripts/eval) to evaluate the tracker with the bags:
-- **[run_bags.sh](/scripts/eval/run_bags.sh):** it runs YOLO and the tracker on each bag, records the topics and at the end shows a table with the total number of IDs of each bag against the real number of people. It uses `ROS_DOMAIN_ID=77` to avoid interfering with other processes.
-- **[ids.py](/scripts/eval/ids.py):** it shows when and where each ID is born and dies, and in what percentage of scans the LiDAR saw it.
+## Parameters
+- **max_dist:** it is the maximum distance between two consecutive scan points for them to belong to the same object. For now I have it at 0.3 because it gave better results than larger distances, where objects merge with each other.
+- **max_misses:** it is the number of consecutive scans without seeing an entity after which it is deleted. I have it at 8 (about 0.7 s with the LiDAR at ~11.6 Hz). It is a bit low for now, but with higher values the entity lives longer without seeing the person and its prediction can get stuck to a static object.
+- **min_obj_size and max_obj_size:** they are the minimum and maximum width, in meters, that a scan object must have to be published on `/lidar_objects`. Smaller ones are discarded as noise and larger ones as walls or objects that cannot be a person.
+- **velocity_alpha:** it is the weight of the new velocity in the velocity filter.
+- **max_depth:** it is the maximum depth, in meters, of a camera detection. Farther detections are discarded.
 
-**COMMANDS**
-```bash
-source ~/TFG_ws/install/setup.bash
-src/person_tracker/scripts/eval/run_bags.sh <results_folder> [bags]
-```
+## Methodology
+I have used several scripts in [scripts/eval](/scripts/eval) to evaluate the tracker with the bags:
+- **[run_bags.sh](/scripts/eval/run_bags.sh):** it runs YOLO and the tracker on each bag, records the topics and at the end shows a table with the total number of IDs of each bag against the real number of people. It uses `ROS_DOMAIN_ID=77` to avoid interfering with other processes.
+
+  **Examples:** it requires `yolo_ros` and `perception-study` (for the `mod_botsort.yaml` file) in the same workspace.
+
+  - **Usage without keeping the recording** (only in a temporary directory):
+    ```bash
+    D=$(mktemp -d)
+    [WS=<your_workspace>] [BAGS_DIR=<your_bags>] src/person_tracker/scripts/eval/run_bags.sh $D | tee table.txt
+    ```
+
+  - **Usage keeping the recording for later analysis with *ids.py*:**
+    ```bash
+    [WS=<your_workspace>] [BAGS_DIR=<your_bags>] src/person_tracker/scripts/eval/run_bags.sh <folder> | tee table.txt
+    ```
+
+- **[ids.py](/scripts/eval/ids.py):** it shows when and where each ID is born and dies, and in what percentage of scans the LiDAR saw it.
 
 ## Known limitations
 - **Lost by both sensors:** if the camera and the LiDAR lose the person, they get a new ID when they come back.

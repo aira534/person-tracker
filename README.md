@@ -1,5 +1,5 @@
 # person-tracker
-Este paquete sigue a una persona cuando sale del campo de visión de la cámara y la reconoce cuando vuelve a entrar.
+El objetivo de este paquete es seguir a una persona cuando sale del campo de visión de la cámara y reconocerla cuando vuelve a entrar.
 
 *English version: [README_en.md](README_en.md)*
 
@@ -35,10 +35,9 @@ Al probarlo me di cuenta de que este enfoque era inviable. El LiDAR detecta tamb
 
 Para solucionarlo cambié la arquitectura: ahora solo la cámara crea entidades, ya que solo YOLO sabe que algo es una persona, y el LiDAR únicamente actualiza las entidades que ya existen. Los objetos del LiDAR que no se asocian a ninguna entidad se ignoran.
 
-### Otros cambios
+## Otros cambios
 Además del cambio de arquitectura, realicé los siguientes cambios respecto a mi enfoque original. Algunos los justifiqué midiendo con los bags de `bags/corrected_bags` y otros razonando a partir de problemas que observé en ellos.
 
-#### Tracker
 - **Asociación greedy global:** antes cada entidad, por orden, cogía el punto libre más cercano, por lo que la primera de la lista podía "robarle" el punto a otra. Creé la función `associate_closest`, que calcula todas las parejas entidad–punto a menos del margen, las ordena de más cerca a más lejos y las asigna sin repetir. La usan el LiDAR (margen de 0.6 m) y la cámara (1.0 m).
 - **La cámara mantiene viva una entidad que el LiDAR ha perdido:** si la cámara ve a una persona cuya entidad tiene `misses > 0`, le asigna la posición de la cámara y pone `misses = 0`. Si no, alguien que la cámara ve pero el LiDAR no (lejos, pegado a otro objeto o tapado por otra persona) se borraba tras `max_misses` scans.
 
@@ -61,20 +60,22 @@ Además del cambio de arquitectura, realicé los siguientes cambios respecto a m
   Con media: **[pruebas/media_velocidad/con_media_1run.txt](pruebas/media_velocidad/con_media_1run.txt)**
 
 - **Predicción durante las oclusiones:** antes solo predecía si la entidad se había visto en el scan anterior (`misses == 0`) y durante menos de 0.4 s, y al perderla ponía la velocidad a 0. Lo había hecho así para evitar los saltos de velocidad, pero los resolví de otra forma con la media móvil exponencial (ver el filtro de velocidad). Además, conceptualmente no tenía sentido para mi enfoque, ya que la idea es predecir justo cuando no se ve a la persona. Ahora predigo mientras la entidad exista (`dt > 0`), el límite lo marca `max_misses`, y la velocidad ya no se pone a 0.
+- **Límite de profundidad:** en `DetectionTo3DfromDepthNode`, además de valores no válidos, ahora descarto las profundidades de 0, que indican un píxel sin dato, y pongo un límite a la profundidad máxima. De momento elegí 8 m porque los bags están grabados en una habitación, pero se puede modificar según el escenario con el parámetro `max_depth`. Lo puse para que un fallo puntual de la profundidad de la cámara no genere detecciones a 30 m o más. En las pruebas realizadas podemos observar una mejora importante si introducimos el límite: 56 IDs sin el límite frente a 38 con él.
 
-#### Otros nodos
-- **Límite de profundidad:** en `DetectionTo3DfromDepthNode`, además de `NaN`, ahora descarto las profundidades de 0, que indican un píxel sin dato, y pongo un límite a la profundidad máxima. De momento elegí 8 m porque los bags están grabados en una habitación, pero se puede modificar según el escenario con el parámetro `max_depth` de `config/params.yaml`. Lo puse para que un fallo puntual de la profundidad de la cámara no genere detecciones a 30 m o más.
+  Sin límite: **[pruebas/limite_profundidad/sin_lim_1run.txt](pruebas/limite_profundidad/sin_lim_1run.txt)**
 
-#### Parámetros
-- **max_dist de 0.50 a 0.30:** en `config/params.yaml`, es la distancia máxima entre dos puntos consecutivos del scan para considerarlos el mismo objeto. Con 0.5, una persona delante de una pared se fundía con ella en un único objeto demasiado ancho, que se descartaba por superar `max_obj_size`.
-- **max_misses de 5 a 8:** en `config/params.yaml`, es el número de scans seguidos sin ver una entidad tras los que se borra. Con 5 las entidades se borraban demasiado pronto cuando el LiDAR perdía a la persona un momento, y al volver recibía un ID nuevo. Probé con 10 y se fragmentaban menos, pero a veces la entidad sobrevivía a la pérdida de la persona y se enganchaba a un objeto fijo cercano que el LiDAR ve en cada scan, quedándose ahí para siempre. Lo dejé en 8 como compromiso entre los dos casos.
+  Con límite: **[pruebas/limite_profundidad/con_lim_1run.txt](pruebas/limite_profundidad/con_lim_1run.txt)**
 
-#### Reorganización
-Moví todo el código del tracker a `PersonTrackerNode` (nodo `person_tracker_node`) y eliminé `LidarTrackerNode` y `lidar_tracker_main`. En `params.yaml` renombré la sección `detections_tracking_node` a `person_tracker_node`.
-
-### Observaciones
+## Observaciones
 - **La cámara y el LiDAR llegan en momentos distintos:** por eso no sincronizo los dos sensores en el tracker, ya que al esperar a tener un mensaje de cada uno las posiciones estarían desactualizadas. Cada sensor actualiza las entidades en cuanto llega su mensaje. Mi hipótesis es que las detecciones de la cámara llegan más tarde por el procesamiento de YOLO y de la profundidad.
 - **Variación entre ejecuciones:** los resultados cambian de una ejecución a otra probablemente porque el tiempo de procesamiento de YOLO no es siempre el mismo. Para comparar versiones hay que repetir cada bag varias veces.
+
+## Parámetros
+- **max_dist:** es la distancia máxima entre dos puntos consecutivos del scan para considerarlos el mismo objeto. De momento tengo puesto 0.3 porque mostraba mejores resultados respecto a mayores distancias porque los objetos se funden unos con otros.
+- **max_misses:** es el número de scans seguidos sin ver una entidad tras los que se borra. Lo tengo en 8 (unos 0,7 s con el LiDAR a ~11,6 Hz). Es un poco bajo de momento, pero con valores más altos la entidad vive más tiempo sin ver a la persona y su predicción puede engancharse a un objeto fijo.
+- **min_obj_size y max_obj_size:** son el ancho mínimo y máximo, en metros, que tiene que tener un objeto del scan para publicarse en `/lidar_objects`. Los más pequeños se descartan como ruido y los más grandes como paredes u objetos que no pueden ser una persona.
+- **velocity_alpha:** es el peso de la velocidad nueva en el filtro de velocidad.
+- **max_depth:** es la profundidad máxima, en metros, de una detección de la cámara. Las detecciones más lejanas se descartan.
 
 ## Metodología
 He utilizado varios scripts en [scripts/eval](/scripts/eval) para evaluar el tracker con los bags:
